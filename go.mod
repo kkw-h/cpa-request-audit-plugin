@@ -1,4 +1,4 @@
-module github.com/yisuo/cpa-request-audit-plugin
+module github.com/kkw-h/cpa-request-audit-plugin
 
 go 1.26.0
 

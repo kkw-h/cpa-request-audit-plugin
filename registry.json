@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "plugins": [
+    {
+      "id": "request-audit",
+      "name": "CPA Request Audit",
+      "description": "Records complete CPA requests, responses, headers, usage, latency, and failures in SQLite, with webhook delivery and a Management Center audit page.",
+      "author": "kkw-h",
+      "version": "0.1.0",
+      "repository": "https://github.com/kkw-h/cpa-request-audit-plugin",
+      "homepage": "https://github.com/kkw-h/cpa-request-audit-plugin",
+      "tags": [
+        "Interceptor",
+        "Management",
+        "Audit"
+      ]
+    }
+  ]
+}

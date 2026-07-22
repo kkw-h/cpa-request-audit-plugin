@@ -206,7 +206,7 @@ func handleRegister(request []byte) ([]byte, error) {
 			Name:             "CPA Request Audit",
 			Version:          "0.1.0",
 			Author:           "YiSuoCPA",
-			GitHubRepository: "https://github.com/yisuo/cpa-request-audit-plugin",
+			GitHubRepository: "https://github.com/kkw-h/cpa-request-audit-plugin",
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "database_path", Type: pluginapi.ConfigFieldTypeString, Description: "SQLite database path for plaintext request and response audit logs."},
 				{Name: "webhook_timeout_ms", Type: pluginapi.ConfigFieldTypeInteger, Description: "Webhook delivery timeout in milliseconds."},

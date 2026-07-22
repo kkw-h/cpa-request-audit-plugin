@@ -133,3 +133,16 @@ curl -H "Authorization: Bearer <Management Key>" \
 首次安装不会登录 Codex、Claude 或 Gemini 等上游账号。需要模型服务时，再按 CPA 对应供应商的 OAuth 登录流程添加认证；OAuth 回调端口需按所选供应商补充到 `compose.yaml`。
 
 > **安全提醒：** `request-audit` 不脱敏、不加密、不截断，完整请求、响应和 headers 会明文写入 SQLite。不要把 `config.local.yaml`、`auths/` 或 `data/` 提交到 Git，也不要把 8317 端口映射到公网。
+
+## 第三方插件源
+
+将下面的 registry URL 添加到 CPA 配置：
+
+```yaml
+plugins:
+  enabled: true
+  store-sources:
+    - "https://raw.githubusercontent.com/kkw-h/cpa-request-audit-plugin/main/registry.json"
+```
+
+保存配置后，可在 CPA Management Center 的插件商店中安装 `request-audit`。当前 Release 提供 Linux ARM64 和 Linux AMD64 资产，适用于相应架构的 Docker/Linux CPA。
