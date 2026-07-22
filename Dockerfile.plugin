@@ -9,6 +9,7 @@ RUN apt-get update \
 COPY go.mod ./
 COPY *.go ./
 RUN go mod tidy \
+    && go test ./... \
     && mkdir -p /artifact \
     && CGO_ENABLED=1 GOOS=linux go build \
         -buildmode=c-shared \
