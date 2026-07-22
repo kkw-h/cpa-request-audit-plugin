@@ -1,0 +1,13 @@
+*.so
+*.dylib
+*.dll
+*.db
+*.db-shm
+*.db-wal
+dist/
+tmp/
+config.local.yaml
+auths/
+logs/
+plugins/
+data/

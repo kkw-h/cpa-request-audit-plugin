@@ -1,0 +1,24 @@
+services:
+  plugin-builder:
+    build:
+      context: .
+      dockerfile: Dockerfile.plugin
+    volumes:
+      - ./plugins/linux/arm64:/out
+
+  cpa:
+    image: eceasy/cli-proxy-api:latest
+    pull_policy: always
+    container_name: yisuo-cpa
+    depends_on:
+      plugin-builder:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8317:8317"
+    volumes:
+      - ./config.local.yaml:/CLIProxyAPI/config.yaml:ro
+      - ./auths:/root/.cli-proxy-api
+      - ./logs:/CLIProxyAPI/logs
+      - ./plugins:/CLIProxyAPI/plugins:ro
+      - ./data:/CLIProxyAPI/data
+    restart: unless-stopped

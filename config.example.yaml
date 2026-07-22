@@ -1,0 +1,32 @@
+host: ""
+port: 8317
+
+tls:
+  enable: false
+  cert: ""
+  key: ""
+
+remote-management:
+  allow-remote: false
+  secret-key: "replace-with-management-key"
+  disable-control-panel: false
+
+auth-dir: "/root/.cli-proxy-api"
+
+api-keys:
+  - "replace-with-local-api-key"
+
+debug: false
+logging-to-file: true
+usage-statistics-enabled: false
+
+plugins:
+  enabled: true
+  dir: "plugins"
+  configs:
+    request-audit:
+      enabled: true
+      database_path: "/CLIProxyAPI/data/request-audit.db"
+      webhook_timeout_ms: 5000
+      webhook_max_retries: 2
+      webhooks: []
