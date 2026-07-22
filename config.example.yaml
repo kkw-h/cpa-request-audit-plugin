@@ -25,6 +25,8 @@ usage-statistics-enabled: false
 plugins:
   enabled: true
   dir: "plugins"
+  store-sources:
+    - "https://raw.githubusercontent.com/kkw-h/cpa-request-audit-plugin/main/registry.json"
   configs:
     request-audit:
       enabled: true
