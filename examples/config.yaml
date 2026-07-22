@@ -1,0 +1,15 @@
+plugins:
+  enabled: true
+  configs:
+    request-audit:
+      enabled: true
+      database_path: "./request-audit.db"
+      webhook_timeout_ms: 5000
+      webhook_max_retries: 2
+      webhooks:
+        - name: "local-test"
+          url: "http://127.0.0.1:9000/cpa/request-audit"
+          enabled: true
+          secret: "change-me"
+          headers:
+            X-App: "YiSuoCPA"

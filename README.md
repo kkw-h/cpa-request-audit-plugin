@@ -10,6 +10,7 @@ CLIProxyAPI 原生插件：记录每次用户请求和大模型响应，明文�
 - SQLite 本地持久化。
 - 支持多个 webhook 回调地址、超时、重试、HMAC 签名。
 - 提供 Management API 查询记录和管理 webhook。
+- 在 CPA Management Center 增加 `Request Audit` 页面，方便查看、筛选和复制完整请求/响应。
 
 ## 重要安全说明
 
@@ -40,11 +41,24 @@ plugins:
 所有 `/v0/management/...` 接口都需要 CLIProxyAPI management key。
 
 - `GET /v0/management/plugins/request-audit/records?limit=50&offset=0`
+- `GET /v0/management/plugins/request-audit/records?summary=1&limit=50&offset=0`
 - `GET /v0/management/plugins/request-audit/record?id=<event_id>`
 - `DELETE /v0/management/plugins/request-audit/records`
 - `GET /v0/management/plugins/request-audit/webhooks`
 - `PUT /v0/management/plugins/request-audit/webhooks`
 - `POST /v0/management/plugins/request-audit/webhooks/test`
+
+## Web UI
+
+启用插件后，CPA 管理中心会出现 `Request Audit` 菜单。页面需要输入 Management Key 才会读取记录。
+
+页面能力：
+
+- 分页查看请求审计记录。
+- 按关键词、模型、成功/失败状态筛选。
+- 点击单条记录查看完整请求、上游请求、大模型响应、headers、usage。
+- 自动解码 JSON 返回里的 base64 body，并尽量格式化 JSON。
+- 支持复制单个区块或完整记录 JSON。
 
 ## 构建
 
