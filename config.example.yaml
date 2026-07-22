@@ -7,7 +7,9 @@ tls:
   key: ""
 
 remote-management:
-  allow-remote: false
+  # Docker bridge requests are non-local from the container's perspective.
+  # Host exposure remains restricted by compose.yaml to 127.0.0.1.
+  allow-remote: true
   secret-key: "replace-with-management-key"
   disable-control-panel: false
 
