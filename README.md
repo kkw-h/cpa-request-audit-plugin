@@ -59,6 +59,16 @@ plugins:
 - 点击单条记录查看完整请求、上游请求、大模型响应、headers、usage。
 - 自动解码 JSON 返回里的 base64 body，并尽量格式化 JSON。
 - 支持复制单个区块或完整记录 JSON。
+- Failure 内容会先反转义 HTML 实体，再尽量格式化为可读 JSON。
+
+## Token 统计口径
+
+插件优先记录 CPA 宿主提供的 usage；宿主没有提供非零值时，从非流式上游响应回退解析。
+
+- OpenAI：`prompt_tokens`、`completion_tokens`、`total_tokens`。
+- Anthropic：`input_tokens`、`output_tokens`、`cache_creation_input_tokens`、`cache_read_input_tokens`。
+- Anthropic 响应没有 `total_tokens` 时，总量按输入、输出、缓存创建和缓存读取之和计算。
+- CPA 后续提供的全零 usage 不会覆盖已经从响应解析出的非零统计。
 
 ## 构建
 

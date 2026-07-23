@@ -204,7 +204,7 @@ func handleRegister(request []byte) ([]byte, error) {
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
 			Name:             "CPA Request Audit",
-			Version:          "0.1.0",
+			Version:          "0.1.1",
 			Author:           "YiSuoCPA",
 			GitHubRepository: "https://github.com/kkw-h/cpa-request-audit-plugin",
 			ConfigFields: []pluginapi.ConfigField{
@@ -340,7 +340,7 @@ func handleUsage(request []byte) ([]byte, error) {
 	if len(usage.ResponseHeaders) > 0 {
 		ev.ResponseHeaders = cloneHeader(usage.ResponseHeaders)
 	}
-	ev.Usage = UsageSnapshot{
+	ev.Usage = mergeUsageSnapshot(ev.Usage, UsageSnapshot{
 		InputTokens:         usage.Detail.InputTokens,
 		OutputTokens:        usage.Detail.OutputTokens,
 		ReasoningTokens:     usage.Detail.ReasoningTokens,
@@ -348,7 +348,7 @@ func handleUsage(request []byte) ([]byte, error) {
 		CacheReadTokens:     usage.Detail.CacheReadTokens,
 		CacheCreationTokens: usage.Detail.CacheCreationTokens,
 		TotalTokens:         usage.Detail.TotalTokens,
-	}
+	})
 	store, dispatcher := rememberCompletedEvent(ev)
 	if store != nil {
 		_ = store.UpsertEvent(context.Background(), ev)
@@ -593,23 +593,56 @@ func fillUsageFromResponse(ev *AuditEvent, body []byte) {
 	}
 	var parsed struct {
 		Usage struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-			TotalTokens      int64 `json:"total_tokens"`
+			PromptTokens             int64 `json:"prompt_tokens"`
+			CompletionTokens         int64 `json:"completion_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			TotalTokens              int64 `json:"total_tokens"`
+			OutputTokensDetails      struct {
+				ThinkingTokens int64 `json:"thinking_tokens"`
+			} `json:"output_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return
 	}
-	if parsed.Usage.PromptTokens != 0 {
-		ev.Usage.InputTokens = parsed.Usage.PromptTokens
+	inputTokens := parsed.Usage.PromptTokens
+	if parsed.Usage.InputTokens != 0 {
+		inputTokens = parsed.Usage.InputTokens
 	}
-	if parsed.Usage.CompletionTokens != 0 {
-		ev.Usage.OutputTokens = parsed.Usage.CompletionTokens
+	outputTokens := parsed.Usage.CompletionTokens
+	if parsed.Usage.OutputTokens != 0 {
+		outputTokens = parsed.Usage.OutputTokens
 	}
+	setNonZero(&ev.Usage.InputTokens, inputTokens)
+	setNonZero(&ev.Usage.OutputTokens, outputTokens)
+	setNonZero(&ev.Usage.CacheCreationTokens, parsed.Usage.CacheCreationInputTokens)
+	setNonZero(&ev.Usage.CacheReadTokens, parsed.Usage.CacheReadInputTokens)
+	setNonZero(&ev.Usage.ReasoningTokens, parsed.Usage.OutputTokensDetails.ThinkingTokens)
 	if parsed.Usage.TotalTokens != 0 {
 		ev.Usage.TotalTokens = parsed.Usage.TotalTokens
+	} else if inputTokens != 0 || outputTokens != 0 || parsed.Usage.CacheCreationInputTokens != 0 || parsed.Usage.CacheReadInputTokens != 0 {
+		ev.Usage.TotalTokens = inputTokens + outputTokens + parsed.Usage.CacheCreationInputTokens + parsed.Usage.CacheReadInputTokens
 	}
+}
+
+func setNonZero(dst *int64, value int64) {
+	if value != 0 {
+		*dst = value
+	}
+}
+
+func mergeUsageSnapshot(existing, incoming UsageSnapshot) UsageSnapshot {
+	setNonZero(&existing.InputTokens, incoming.InputTokens)
+	setNonZero(&existing.OutputTokens, incoming.OutputTokens)
+	setNonZero(&existing.ReasoningTokens, incoming.ReasoningTokens)
+	setNonZero(&existing.CachedTokens, incoming.CachedTokens)
+	setNonZero(&existing.CacheReadTokens, incoming.CacheReadTokens)
+	setNonZero(&existing.CacheCreationTokens, incoming.CacheCreationTokens)
+	setNonZero(&existing.TotalTokens, incoming.TotalTokens)
+	return existing
 }
 
 func inferProviderFromMetadata(metadata map[string]any) string {
@@ -1213,7 +1246,9 @@ tr.record.active {
         kv("API Key", ev.api_key || "-") + kv("账号", ev.auth_id || ev.auth_index || "-") +
         kv("延迟", (ev.latency_ms || 0) + " ms") + kv("TTFT", (ev.ttft_ms || 0) + " ms") +
         kv("输入 Token", usage.input_tokens || 0) + kv("输出 Token", usage.output_tokens || 0) +
-        kv("推理 Token", usage.reasoning_tokens || 0) + kv("总 Token", usage.total_tokens || 0) +
+        kv("推理 Token", usage.reasoning_tokens || 0) + kv("缓存 Token", usage.cached_tokens || 0) +
+        kv("缓存读取 Token", usage.cache_read_tokens || 0) + kv("缓存创建 Token", usage.cache_creation_tokens || 0) +
+        kv("总 Token", usage.total_tokens || 0) +
       "</div></div>" +
       section("用户原始请求", decodeBody(ev.request_body), "request_body") +
       section("上游请求", decodeBody(ev.upstream_request), "upstream_request") +
@@ -1221,7 +1256,7 @@ tr.record.active {
       section("请求 Headers", pretty(ev.request_headers), "request_headers") +
       section("响应 Headers", pretty(ev.response_headers), "response_headers") +
       section("Metadata", pretty(ev.metadata), "metadata") +
-      section("Failure", ev.failure_body || "", "failure");
+      section("Failure", formatFailure(ev.failure_body), "failure");
     document.getElementById("copyAll").addEventListener("click", function () {
       copyText(JSON.stringify(ev, null, 2));
     });
@@ -1266,6 +1301,17 @@ tr.record.active {
       try { return JSON.stringify(JSON.parse(value), null, 2); } catch (e) { return value; }
     }
     return JSON.stringify(value, null, 2);
+  }
+
+  function decodeHTMLEntities(value) {
+    if (!value) return "";
+    var textarea = document.createElement("textarea");
+    textarea.innerHTML = String(value);
+    return textarea.value;
+  }
+
+  function formatFailure(value) {
+    return tryPrettyJSON(decodeHTMLEntities(value));
   }
 
   function tryPrettyJSON(text) {
