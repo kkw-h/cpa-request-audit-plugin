@@ -78,11 +78,11 @@ type registration struct {
 }
 
 type registrationCapability struct {
-	RequestInterceptor       bool `json:"request_interceptor"`
-	ResponseInterceptor      bool `json:"response_interceptor"`
-	StreamChunkInterceptor   bool `json:"response_stream_interceptor"`
-	UsagePlugin              bool `json:"usage_plugin"`
-	ManagementAPI            bool `json:"management_api"`
+	RequestInterceptor     bool `json:"request_interceptor"`
+	ResponseInterceptor    bool `json:"response_interceptor"`
+	StreamChunkInterceptor bool `json:"response_stream_interceptor"`
+	UsagePlugin            bool `json:"usage_plugin"`
+	ManagementAPI          bool `json:"management_api"`
 }
 
 type managementRegistrationResponse struct {
@@ -91,11 +91,11 @@ type managementRegistrationResponse struct {
 }
 
 type appState struct {
-	mu          sync.Mutex
-	cfg         Config
-	store       *Store
-	dispatcher  *WebhookDispatcher
-	pending     map[string]*AuditEvent
+	mu            sync.Mutex
+	cfg           Config
+	store         *Store
+	dispatcher    *WebhookDispatcher
+	pending       map[string]*AuditEvent
 	byFingerprint map[string]string
 }
 
@@ -205,7 +205,7 @@ func handleRegister(request []byte) ([]byte, error) {
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
 			Name:             "CPA Request Audit",
-			Version:          "0.1.2",
+			Version:          "0.1.3",
 			Author:           "YiSuoCPA",
 			GitHubRepository: "https://github.com/kkw-h/cpa-request-audit-plugin",
 			ConfigFields: []pluginapi.ConfigField{
@@ -593,14 +593,21 @@ func fillUsageFromResponse(ev *AuditEvent, body []byte) {
 	if ev == nil || len(body) == 0 {
 		return
 	}
-	if applyUsageJSON(ev, body) {
+	if json.Valid(bytes.TrimSpace(body)) && applyUsageJSON(ev, body) {
 		return
 	}
+	found := false
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		line = bytes.TrimSpace(line)
-		if bytes.HasPrefix(line, []byte("data:")) && applyUsageJSON(ev, bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))) {
-			return
+		if bytes.HasPrefix(line, []byte("data:")) {
+			line = bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
 		}
+		if applyUsageJSON(ev, line) {
+			found = true
+		}
+	}
+	if found {
+		return
 	}
 	text := string(body)
 	for end := len(text); end > 0; {
@@ -623,21 +630,64 @@ type responseUsage struct {
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	TotalTokens              int64 `json:"total_tokens"`
+	InputTokensCamel         int64 `json:"inputTokens"`
+	OutputTokensCamel        int64 `json:"outputTokens"`
+	TotalTokensCamel         int64 `json:"totalTokens"`
 	InputTokensDetails       struct {
 		CachedTokens int64 `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
+	PromptTokensDetails struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
 	OutputTokensDetails struct {
 		ThinkingTokens  int64 `json:"thinking_tokens"`
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+type geminiUsage struct {
+	PromptTokenCount        int64 `json:"promptTokenCount"`
+	CandidatesTokenCount    int64 `json:"candidatesTokenCount"`
+	CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+	ThoughtsTokenCount      int64 `json:"thoughtsTokenCount"`
+	TotalTokenCount         int64 `json:"totalTokenCount"`
 }
 
 func applyUsageJSON(ev *AuditEvent, raw []byte) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return false
+	}
+	if raw[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return false
+		}
+		applied := false
+		for _, item := range items {
+			if applyUsageJSON(ev, item) {
+				applied = true
+			}
+		}
+		return applied
+	}
 	var parsed struct {
-		Usage    responseUsage `json:"usage"`
-		Response struct {
+		Usage         responseUsage `json:"usage"`
+		UsageMetadata geminiUsage   `json:"usageMetadata"`
+		Response      struct {
 			Usage responseUsage `json:"usage"`
 		} `json:"response"`
+		Message struct {
+			Usage responseUsage `json:"usage"`
+		} `json:"message"`
+		Meta struct {
+			BilledUnits responseUsage `json:"billed_units"`
+		} `json:"meta"`
+		PromptEvalCount int64 `json:"prompt_eval_count"`
+		EvalCount       int64 `json:"eval_count"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
 		return false
@@ -647,28 +697,61 @@ func applyUsageJSON(ev *AuditEvent, raw []byte) bool {
 		usage = parsed.Response.Usage
 	}
 	if usageIsZero(usage) {
+		usage = parsed.Message.Usage
+	}
+	if usageIsZero(usage) {
+		usage = parsed.Meta.BilledUnits
+	}
+	if !geminiUsageIsZero(parsed.UsageMetadata) {
+		applyGeminiUsage(ev, parsed.UsageMetadata)
+		return true
+	}
+	if parsed.PromptEvalCount != 0 || parsed.EvalCount != 0 {
+		setNonZero(&ev.Usage.InputTokens, parsed.PromptEvalCount)
+		setNonZero(&ev.Usage.OutputTokens, parsed.EvalCount)
+		ev.Usage.TotalTokens = parsed.PromptEvalCount + parsed.EvalCount
+		return true
+	}
+	if usageIsZero(usage) {
 		return false
 	}
 	inputTokens := usage.PromptTokens
 	if usage.InputTokens != 0 {
 		inputTokens = usage.InputTokens
 	}
+	if usage.InputTokensCamel != 0 {
+		inputTokens = usage.InputTokensCamel
+	}
 	outputTokens := usage.CompletionTokens
 	if usage.OutputTokens != 0 {
 		outputTokens = usage.OutputTokens
+	}
+	if usage.OutputTokensCamel != 0 {
+		outputTokens = usage.OutputTokensCamel
 	}
 	reasoningTokens := usage.OutputTokensDetails.ThinkingTokens
 	if usage.OutputTokensDetails.ReasoningTokens != 0 {
 		reasoningTokens = usage.OutputTokensDetails.ReasoningTokens
 	}
+	if usage.CompletionTokensDetails.ReasoningTokens != 0 {
+		reasoningTokens = usage.CompletionTokensDetails.ReasoningTokens
+	}
+	cachedTokens := usage.InputTokensDetails.CachedTokens
+	if usage.PromptTokensDetails.CachedTokens != 0 {
+		cachedTokens = usage.PromptTokensDetails.CachedTokens
+	}
 	setNonZero(&ev.Usage.InputTokens, inputTokens)
 	setNonZero(&ev.Usage.OutputTokens, outputTokens)
-	setNonZero(&ev.Usage.CachedTokens, usage.InputTokensDetails.CachedTokens)
+	setNonZero(&ev.Usage.CachedTokens, cachedTokens)
 	setNonZero(&ev.Usage.CacheCreationTokens, usage.CacheCreationInputTokens)
 	setNonZero(&ev.Usage.CacheReadTokens, usage.CacheReadInputTokens)
 	setNonZero(&ev.Usage.ReasoningTokens, reasoningTokens)
-	if usage.TotalTokens != 0 {
-		ev.Usage.TotalTokens = usage.TotalTokens
+	totalTokens := usage.TotalTokens
+	if usage.TotalTokensCamel != 0 {
+		totalTokens = usage.TotalTokensCamel
+	}
+	if totalTokens != 0 {
+		ev.Usage.TotalTokens = totalTokens
 	} else {
 		ev.Usage.TotalTokens = inputTokens + outputTokens + usage.CacheCreationInputTokens + usage.CacheReadInputTokens
 	}
@@ -678,7 +761,27 @@ func applyUsageJSON(ev *AuditEvent, raw []byte) bool {
 func usageIsZero(usage responseUsage) bool {
 	return usage.PromptTokens == 0 && usage.CompletionTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
 		usage.CacheCreationInputTokens == 0 && usage.CacheReadInputTokens == 0 && usage.TotalTokens == 0 &&
-		usage.InputTokensDetails.CachedTokens == 0 && usage.OutputTokensDetails.ThinkingTokens == 0 && usage.OutputTokensDetails.ReasoningTokens == 0
+		usage.InputTokensCamel == 0 && usage.OutputTokensCamel == 0 && usage.TotalTokensCamel == 0 &&
+		usage.InputTokensDetails.CachedTokens == 0 && usage.PromptTokensDetails.CachedTokens == 0 &&
+		usage.OutputTokensDetails.ThinkingTokens == 0 && usage.OutputTokensDetails.ReasoningTokens == 0 &&
+		usage.CompletionTokensDetails.ReasoningTokens == 0
+}
+
+func geminiUsageIsZero(usage geminiUsage) bool {
+	return usage.PromptTokenCount == 0 && usage.CandidatesTokenCount == 0 && usage.CachedContentTokenCount == 0 &&
+		usage.ThoughtsTokenCount == 0 && usage.TotalTokenCount == 0
+}
+
+func applyGeminiUsage(ev *AuditEvent, usage geminiUsage) {
+	setNonZero(&ev.Usage.InputTokens, usage.PromptTokenCount)
+	setNonZero(&ev.Usage.OutputTokens, usage.CandidatesTokenCount)
+	setNonZero(&ev.Usage.CachedTokens, usage.CachedContentTokenCount)
+	setNonZero(&ev.Usage.ReasoningTokens, usage.ThoughtsTokenCount)
+	if usage.TotalTokenCount != 0 {
+		ev.Usage.TotalTokens = usage.TotalTokenCount
+	} else {
+		ev.Usage.TotalTokens = usage.PromptTokenCount + usage.CandidatesTokenCount + usage.ThoughtsTokenCount
+	}
 }
 
 func setNonZero(dst *int64, value int64) {

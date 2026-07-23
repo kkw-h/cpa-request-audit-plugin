@@ -68,6 +68,10 @@ plugins:
 - OpenAI：`prompt_tokens`、`completion_tokens`、`total_tokens`。
 - Anthropic：`input_tokens`、`output_tokens`、`cache_creation_input_tokens`、`cache_read_input_tokens`。
 - Grok/Responses SSE：从 `response.completed` 的 `response.usage` 读取输入、输出、缓存、推理和总 Token。
+- Gemini：`usageMetadata.promptTokenCount`、`candidatesTokenCount`、`cachedContentTokenCount`、`thoughtsTokenCount`、`totalTokenCount`。
+- Bedrock Converse：`inputTokens`、`outputTokens`、`totalTokens`。
+- Ollama：普通 JSON 或 NDJSON 流中的 `prompt_eval_count`、`eval_count`。
+- Cohere：`meta.billed_units.input_tokens`、`output_tokens`。
 - Anthropic 响应没有 `total_tokens` 时，总量按输入、输出、缓存创建和缓存读取之和计算。
 - CPA 后续提供的全零 usage 不会覆盖已经从响应解析出的非零统计。
 
