@@ -37,6 +37,7 @@ extern void cliproxyPluginShutdown(void);
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -204,7 +205,7 @@ func handleRegister(request []byte) ([]byte, error) {
 		SchemaVersion: pluginabi.SchemaVersion,
 		Metadata: pluginapi.Metadata{
 			Name:             "CPA Request Audit",
-			Version:          "0.1.1",
+			Version:          "0.1.2",
 			Author:           "YiSuoCPA",
 			GitHubRepository: "https://github.com/kkw-h/cpa-request-audit-plugin",
 			ConfigFields: []pluginapi.ConfigField{
@@ -340,6 +341,7 @@ func handleUsage(request []byte) ([]byte, error) {
 	if len(usage.ResponseHeaders) > 0 {
 		ev.ResponseHeaders = cloneHeader(usage.ResponseHeaders)
 	}
+	fillUsageFromResponse(ev, ev.ResponseBody)
 	ev.Usage = mergeUsageSnapshot(ev.Usage, UsageSnapshot{
 		InputTokens:         usage.Detail.InputTokens,
 		OutputTokens:        usage.Detail.OutputTokens,
@@ -591,41 +593,92 @@ func fillUsageFromResponse(ev *AuditEvent, body []byte) {
 	if ev == nil || len(body) == 0 {
 		return
 	}
-	var parsed struct {
-		Usage struct {
-			PromptTokens             int64 `json:"prompt_tokens"`
-			CompletionTokens         int64 `json:"completion_tokens"`
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			TotalTokens              int64 `json:"total_tokens"`
-			OutputTokensDetails      struct {
-				ThinkingTokens int64 `json:"thinking_tokens"`
-			} `json:"output_tokens_details"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	if applyUsageJSON(ev, body) {
 		return
 	}
-	inputTokens := parsed.Usage.PromptTokens
-	if parsed.Usage.InputTokens != 0 {
-		inputTokens = parsed.Usage.InputTokens
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasPrefix(line, []byte("data:")) && applyUsageJSON(ev, bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))) {
+			return
+		}
 	}
-	outputTokens := parsed.Usage.CompletionTokens
-	if parsed.Usage.OutputTokens != 0 {
-		outputTokens = parsed.Usage.OutputTokens
+	text := string(body)
+	for end := len(text); end > 0; {
+		idx := strings.LastIndex(text[:end], "data:")
+		if idx < 0 {
+			return
+		}
+		if applyUsageJSON(ev, []byte(strings.TrimSpace(text[idx+len("data:"):]))) {
+			return
+		}
+		end = idx
+	}
+}
+
+type responseUsage struct {
+	PromptTokens             int64 `json:"prompt_tokens"`
+	CompletionTokens         int64 `json:"completion_tokens"`
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	TotalTokens              int64 `json:"total_tokens"`
+	InputTokensDetails       struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
+	OutputTokensDetails struct {
+		ThinkingTokens  int64 `json:"thinking_tokens"`
+		ReasoningTokens int64 `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func applyUsageJSON(ev *AuditEvent, raw []byte) bool {
+	var parsed struct {
+		Usage    responseUsage `json:"usage"`
+		Response struct {
+			Usage responseUsage `json:"usage"`
+		} `json:"response"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
+		return false
+	}
+	usage := parsed.Usage
+	if usageIsZero(usage) {
+		usage = parsed.Response.Usage
+	}
+	if usageIsZero(usage) {
+		return false
+	}
+	inputTokens := usage.PromptTokens
+	if usage.InputTokens != 0 {
+		inputTokens = usage.InputTokens
+	}
+	outputTokens := usage.CompletionTokens
+	if usage.OutputTokens != 0 {
+		outputTokens = usage.OutputTokens
+	}
+	reasoningTokens := usage.OutputTokensDetails.ThinkingTokens
+	if usage.OutputTokensDetails.ReasoningTokens != 0 {
+		reasoningTokens = usage.OutputTokensDetails.ReasoningTokens
 	}
 	setNonZero(&ev.Usage.InputTokens, inputTokens)
 	setNonZero(&ev.Usage.OutputTokens, outputTokens)
-	setNonZero(&ev.Usage.CacheCreationTokens, parsed.Usage.CacheCreationInputTokens)
-	setNonZero(&ev.Usage.CacheReadTokens, parsed.Usage.CacheReadInputTokens)
-	setNonZero(&ev.Usage.ReasoningTokens, parsed.Usage.OutputTokensDetails.ThinkingTokens)
-	if parsed.Usage.TotalTokens != 0 {
-		ev.Usage.TotalTokens = parsed.Usage.TotalTokens
-	} else if inputTokens != 0 || outputTokens != 0 || parsed.Usage.CacheCreationInputTokens != 0 || parsed.Usage.CacheReadInputTokens != 0 {
-		ev.Usage.TotalTokens = inputTokens + outputTokens + parsed.Usage.CacheCreationInputTokens + parsed.Usage.CacheReadInputTokens
+	setNonZero(&ev.Usage.CachedTokens, usage.InputTokensDetails.CachedTokens)
+	setNonZero(&ev.Usage.CacheCreationTokens, usage.CacheCreationInputTokens)
+	setNonZero(&ev.Usage.CacheReadTokens, usage.CacheReadInputTokens)
+	setNonZero(&ev.Usage.ReasoningTokens, reasoningTokens)
+	if usage.TotalTokens != 0 {
+		ev.Usage.TotalTokens = usage.TotalTokens
+	} else {
+		ev.Usage.TotalTokens = inputTokens + outputTokens + usage.CacheCreationInputTokens + usage.CacheReadInputTokens
 	}
+	return true
+}
+
+func usageIsZero(usage responseUsage) bool {
+	return usage.PromptTokens == 0 && usage.CompletionTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
+		usage.CacheCreationInputTokens == 0 && usage.CacheReadInputTokens == 0 && usage.TotalTokens == 0 &&
+		usage.InputTokensDetails.CachedTokens == 0 && usage.OutputTokensDetails.ThinkingTokens == 0 && usage.OutputTokensDetails.ReasoningTokens == 0
 }
 
 func setNonZero(dst *int64, value int64) {

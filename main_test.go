@@ -90,3 +90,31 @@ func TestResourceHTMLFormatsFailureBeforeRendering(t *testing.T) {
 		t.Fatal("Failure formatter should decode HTML entities and format JSON")
 	}
 }
+
+func TestFillUsageFromGrokResponsesSSE(t *testing.T) {
+	ev := &AuditEvent{}
+	body := []byte(`data: {"sequence_number":33,"type":"response.output_item.done","item":{"type":"function_call"}}
+
+event: response.completed
+data: {"sequence_number":34,"type":"response.completed","response":{"model":"grok-4.5-build","usage":{"input_tokens":141457,"input_tokens_details":{"cached_tokens":141184},"output_tokens":227,"output_tokens_details":{"reasoning_tokens":224},"total_tokens":141684}}}
+
+`)
+
+	fillUsageFromResponse(ev, body)
+
+	if ev.Usage.InputTokens != 141457 {
+		t.Fatalf("input_tokens = %d, want 141457", ev.Usage.InputTokens)
+	}
+	if ev.Usage.OutputTokens != 227 {
+		t.Fatalf("output_tokens = %d, want 227", ev.Usage.OutputTokens)
+	}
+	if ev.Usage.CachedTokens != 141184 {
+		t.Fatalf("cached_tokens = %d, want 141184", ev.Usage.CachedTokens)
+	}
+	if ev.Usage.ReasoningTokens != 224 {
+		t.Fatalf("reasoning_tokens = %d, want 224", ev.Usage.ReasoningTokens)
+	}
+	if ev.Usage.TotalTokens != 141684 {
+		t.Fatalf("total_tokens = %d, want 141684", ev.Usage.TotalTokens)
+	}
+}
